@@ -39,14 +39,8 @@ destination:
   files:
     directory: /output            # path inside the container (see volume mounts below)
     compress: true
-<<<<<<< HEAD
     metadata_directory: /my_custom_directory # optional: replacement source path for database file URIs
-||||||| 80c9dff
-    metadata_directory: /my_custom_directory # optional: path prefix to use for database file URIs
-=======
-    # archive_name_template: "SCAMPI_%Y%m%d.7z" # optional: strftime template; defaults to "%Y%m%d.7z"
-    metadata_directory: /my_custom_directory # optional: path prefix to use for database file URIs
->>>>>>> c338175e48e271e2aad7b0b68cc661a79b179b30
+    archive_name_template: "SCAMPI_%Y%m%d.7z" # optional: strftime template; defaults to "%Y%m%d.7z"
   metadata:
     dbType: MSSQL
     connectionString: mssql+pyodbc://user:pass@host.docker.internal,1433/SCAMPI?driver=ODBC+Driver+18+for+SQL+Server&TrustServerCertificate=yes
