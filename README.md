@@ -47,6 +47,36 @@ destination:
     index: some_column
 ```
 
+### PACS source and query keys
+
+The PACS `keys` setting is a list of strings in `DICOMKeyword=value` form, not
+a YAML mapping. SCAMPI splits each string at the first `=`, trims whitespace,
+and sends the resulting DICOM attributes directly in a C-MOVE request; it does
+not run a separate search first. For example:
+
+```yaml
+keys:
+  - "QueryRetrieveLevel=STUDY"
+  - "StudyInstanceUID=1.2.3.4.5"
+```
+
+`QueryRetrieveLevel` selects the level to retrieve (`PATIENT`, `STUDY`,
+`SERIES`, or `IMAGE`). Other keys narrow the requested objects; for example,
+the study UID above requests a specific study. Use keys and matching values
+supported by your PACS, and quote entries in YAML. Wildcard matching depends
+on the DICOM attribute and PACS support. For a series-level query, use
+`QueryRetrieveLevel=SERIES` with the relevant study and series identifiers.
+SCAMPI currently uses the Patient Root Query/Retrieve model.
+
+The connection fields identify both ends of the C-MOVE exchange: `aet` is
+SCAMPI's calling AE title, `aec` is the PACS AE title, and `ip`/`port` are the
+PACS address. `aem` is the destination AE title the PACS sends the retrieved
+files to; configure the PACS to route C-STORE data for that title to SCAMPI.
+SCAMPI listens for incoming C-STORE on `store_port` (default `11113`), which
+must be reachable from the PACS. The optional `pdu` sets the maximum PDU size.
+Retrieved files are staged under `./received_dicoms/<source_name>/`, separate
+from the optional `destination.files.directory` used to copy processed files.
+
 Use `host.docker.internal` as the hostname to reach SQL Server running on the Docker host machine.
 When `destination.files.compress` is enabled, processed files are written to a
 `YYYYMMDD.7z` archive in the destination directory. Set
