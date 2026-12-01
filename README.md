@@ -4,7 +4,7 @@
 
 # SCAMPI
 
-SCAMPI is a DICOM processing engine that extracts DICOM files from a source (local filesystem or PACS server), reads their metadata, and writes the metadata to a SQL Server database alongside copying the files to an output directory.
+SCAMPI is a DICOM processing engine that extracts DICOM files from a source (local filesystem or PACS server), reads their metadata, and writes the metadata to a SQL Server database and optionally copies source files to an output directory.
 
 ## Prerequisites
 
@@ -60,6 +60,24 @@ source directory in database URIs without changing where files are stored. For
 example, with a source directory of `/my_images`, the URI
 `/my_images/subdir/test.dcm` becomes
 `/my_custom_directory/subdir/test.dcm`.
+To process metadata without copying files, omit `destination.files.directory`
+(or omit `destination.files` entirely) and the `/output` mount. You can still
+set `metadata_directory` to remap the database URI while leaving the source
+files in place:
+
+```yaml
+destination:
+  files:
+    metadata_directory: /my_custom_directory
+  metadata:
+    dbType: MSSQL
+    connectionString: <your connection string>
+    index: some_column
+```
+
+In this mode, SCAMPI uses the path relative to the matching filesystem source
+directory, so `/my_images/subdir/test.dcm` is stored as
+`/my_custom_directory/subdir/test.dcm`.
 
 ## Building the Docker image
 
@@ -85,7 +103,7 @@ docker run --rm \
 |---|---|
 | `config.yml:/config.yml` | Required. Your configuration file. |
 | `dicoms:/my_images` | Required for `filesystem` sources. Must match `directory` in config. |
-| `output:/output` | Required. Where processed DICOM files are written. Must match `destination.files.directory` in config. |
+| `output:/output` | Optional. Where processed DICOM files are written. Must match `destination.files.directory` in config when file copying is enabled. |
 | `templates:/templates` | Required. A directory with modality.it config files. See [DICOMTypeTranslater](https://github.com/SMI/DicomTypeTranslation/tree/main/Templates) |
 | `logs:/SCAMPI/logs` | Optional. Persists log files to the host. |
 

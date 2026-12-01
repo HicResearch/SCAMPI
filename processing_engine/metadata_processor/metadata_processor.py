@@ -232,7 +232,9 @@ def metadata_processor(config, logger):
     include_archives = config.get("include_archives",None)
     compress = config.get("destination", {}).get("files", {}).get("compress", False)
     archive_members = {}
+    source_file_counts = {}
     for name, source in config['sources'].items():
+        source_file_counts[name] = 0
         root_directory = None
         if source['type'] == 'filesystem':
             if not os.path.isdir(source['directory']):
@@ -282,6 +284,7 @@ def metadata_processor(config, logger):
                 repeat(compress),
             )):
                 if result is not None:
+                    source_file_counts[name] += 1
                     for r in result:
                         if r is not None:
                             tr = records_by_table.get(r[1]+'_'+r[2],[])
@@ -295,16 +298,24 @@ def metadata_processor(config, logger):
                 modality_tables[key] = modality_table
     if compress:
         _write_compressed_archive(config, logger, archive_members)
+    metadata_records_by_table = {
+        table_name: len(dataframe.index)
+        for table_name, dataframe in modality_tables.items()
+    }
+    for key,value in modality_tables.items():
+        destination_writer(config,logger,key,value)
     end_time = time.time()
-    logger.info({
-        "message":"Processed "+ str(file_count) + " files in " + str(end_time-start_time) + "s (" + str((end_time-start_time)/max(file_count,1)) +'s avg)',
-        "timestamp": datetime.datetime.now(datetime.UTC).timestamp(),
-        "file_count":file_count,
-        "duration": end_time-start_time
-    })
     logger.debug({
         "message":'Completed metadata processing',
         "timestamp": datetime.datetime.now(datetime.UTC).timestamp()
     })
-    for key,value in modality_tables.items():
-        destination_writer(config,logger,key,value)
+    logger.info({
+        "message": "Processing completed",
+        "timestamp": datetime.datetime.now(datetime.UTC).timestamp(),
+        "file_count": file_count,
+        "source_file_counts": source_file_counts,
+        "metadata_records_by_table": metadata_records_by_table,
+        "metadata_record_count": sum(metadata_records_by_table.values()),
+        "duration": end_time-start_time,
+        "average_file_duration": (end_time-start_time)/max(file_count,1),
+    })

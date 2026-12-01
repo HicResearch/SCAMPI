@@ -1,6 +1,6 @@
 # SCAMPI
 
-SCAMPI is a DICOM processing engine that extracts DICOM files from a source (local filesystem or PACS server), reads their metadata, and writes the metadata to a SQL Server database alongside copying the files to an output directory.
+SCAMPI is a DICOM processing engine that extracts DICOM files from a source (local filesystem or PACS server), reads their metadata, and writes the metadata to a SQL Server database and optionally copies source files to an output directory.
 
 ## Prerequisites
 
@@ -42,6 +42,24 @@ destination:
 ```
 
 Use `host.docker.internal` as the hostname to reach SQL Server running on the Docker host machine.
+To process metadata without copying files, omit `destination.files.directory`
+(or omit `destination.files` entirely) and the `/output` mount. If you want
+database file URIs to use a different path, you can configure
+`destination.files.metadata_directory` without setting a files `directory`:
+
+```yaml
+destination:
+  files:
+    metadata_directory: /my_custom_directory
+  metadata:
+    dbType: MSSQL
+    connectionString: <your connection string>
+    index: some_column
+```
+
+The database URI uses the path relative to the matching filesystem source
+directory (for example, `/my_images/subdir/test.dcm` becomes
+`/my_custom_directory/subdir/test.dcm`).
 
 ## Building the Docker image
 
@@ -67,7 +85,7 @@ docker run --rm \
 |---|---|
 | `config.yml:/config.yml` | Required. Your configuration file. |
 | `dicoms:/my_images` | Required for `filesystem` sources. Must match `directory` in config. |
-| `output:/output` | Required. Where processed DICOM files are written. Must match `destination.files.directory` in config. |
+| `output:/output` | Optional. Where processed DICOM files are written. Must match `destination.files.directory` in config when file copying is enabled. |
 | `templates:/templates` | Required. A directory with modality.it config files. See [DICOMTypeTranslater](https://github.com/SMI/DicomTypeTranslation/tree/main/Templates) |
 | `logs:/SCAMPI/logs` | Optional. Persists log files to the host. |
 

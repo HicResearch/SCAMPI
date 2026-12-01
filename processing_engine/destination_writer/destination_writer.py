@@ -24,10 +24,19 @@ def _source_relative_path(uri, sources):
 
 def write_file(config,logger,dataframe):
     start_time = datetime.datetime.now(datetime.UTC)
-    destination = os.path.expanduser(config['destination']['files']['directory'])
+    files_config = config.get('destination', {}).get('files', {})
+    destination_directory = files_config.get('directory')
+    if not destination_directory:
+        logger.info({
+            "message": "No file destination configured; skipping file copy",
+            "timestamp": datetime.datetime.now(datetime.UTC).timestamp()
+        })
+        return
+
+    destination = os.path.expanduser(destination_directory)
     os.makedirs(destination, exist_ok=True)
 
-    if config['destination']['files'].get('compress', False):
+    if files_config.get('compress', False):
         logger.info({
             "message": f"Files were written to the compressed archive in {destination}",
             "timestamp": datetime.datetime.now(datetime.UTC).timestamp()
@@ -63,10 +72,17 @@ def write_metadata(config,logger, table_name, dataframe):
     dbType =  config['destination']['metadata']['dbType']
     index = config['destination']['metadata']['index']
     files_config = config.get('destination', {}).get('files', {})
-    compress = files_config.get('compress', False)
+    destination_directory = files_config.get('directory')
+    compress = files_config.get('compress', False) and bool(destination_directory)
     metadata_directory = files_config.get('metadata_directory')
-    if 'RelativeFileArchiveURI' in df_to_write:
-        destination = os.path.expanduser(files_config['directory'])
+    if 'RelativeFileArchiveURI' in df_to_write and (
+        destination_directory or metadata_directory
+    ):
+        destination = (
+            os.path.expanduser(destination_directory)
+            if destination_directory
+            else None
+        )
         for index, row in df_to_write.iterrows():
             uri = row.get("RelativeFileArchiveURI")
             if uri is None:
@@ -79,7 +95,7 @@ def write_metadata(config,logger, table_name, dataframe):
                         os.path.expanduser(metadata_directory), relative_path
                     )
                 destination_file = f"{archive_path}!{member}"
-            else:
+            elif destination:
                 destination_file = os.path.join(
                     destination, "/".join(uri.strip('/').split("/")[1:])
                 )
@@ -92,6 +108,17 @@ def write_metadata(config,logger, table_name, dataframe):
                     destination_file = os.path.join(
                         os.path.expanduser(metadata_directory), relative_path
                     )
+            elif metadata_directory:
+                relative_path = _source_relative_path(
+                    uri, config.get("sources", {})
+                )
+                if relative_path is None:
+                    continue
+                destination_file = os.path.join(
+                    os.path.expanduser(metadata_directory), relative_path
+                )
+            else:
+                continue
 
             df_to_write.at[index, "RelativeFileArchiveURI"] = destination_file.replace("\\", "/")
 
