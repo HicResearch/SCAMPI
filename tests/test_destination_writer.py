@@ -121,6 +121,20 @@ def test_write_file_does_not_copy_individual_files_when_compress_is_enabled(monk
     mock_copyfile.assert_not_called()
 
 
+def test_write_file_skips_copy_when_file_destination_is_not_configured(monkeypatch):
+    mock_copyfile = Mock()
+    monkeypatch.setattr("destination_writer.destination_writer.shutil.copyfile", mock_copyfile)
+
+    config = {"destination": {"metadata": {}}}
+    logger = Mock()
+    df = pd.DataFrame({"RelativeFileArchiveURI": ["/src/file.dcm"]})
+
+    write_file(config, logger, df)
+
+    mock_copyfile.assert_not_called()
+    assert "No file destination configured" in logger.info.call_args.args[0]["message"]
+
+
 def test_write_metadata_preserves_compressed_archive_uri(monkeypatch):
     written_dataframes = []
     monkeypatch.setattr(
@@ -140,6 +154,54 @@ def test_write_metadata_preserves_compressed_archive_uri(monkeypatch):
     write_metadata(config, logger, "TestTable", pd.DataFrame({"RelativeFileArchiveURI": [archive_uri]}))
 
     assert written_dataframes[0]["RelativeFileArchiveURI"].iloc[0] == archive_uri
+
+
+def test_write_metadata_preserves_source_uri_without_file_destination(monkeypatch):
+    written_dataframes = []
+    monkeypatch.setattr(
+        pd.DataFrame,
+        "to_sql",
+        lambda dataframe, *args, **kwargs: written_dataframes.append(dataframe.copy()),
+    )
+    config = {
+        "destination": {
+            "metadata": {"dbType": "MSSQL", "connectionString": "fake", "index": "id"},
+        }
+    }
+    source_uri = "/source/subdir/instance.dcm"
+
+    write_metadata(
+        config, Mock(), "TestTable", pd.DataFrame({"RelativeFileArchiveURI": [source_uri]})
+    )
+
+    assert written_dataframes[0]["RelativeFileArchiveURI"].iloc[0] == source_uri
+
+
+def test_write_metadata_uses_metadata_directory_without_file_destination(monkeypatch):
+    written_dataframes = []
+    monkeypatch.setattr(
+        pd.DataFrame,
+        "to_sql",
+        lambda dataframe, *args, **kwargs: written_dataframes.append(dataframe.copy()),
+    )
+    config = {
+        "sources": {"images": {"type": "filesystem", "directory": "/source"}},
+        "destination": {
+            "files": {"metadata_directory": "/metadata"},
+            "metadata": {"dbType": "MSSQL", "connectionString": "fake", "index": "id"},
+        },
+    }
+
+    write_metadata(
+        config,
+        Mock(),
+        "TestTable",
+        pd.DataFrame({"RelativeFileArchiveURI": ["/source/subdir/instance.dcm"]}),
+    )
+
+    assert written_dataframes[0]["RelativeFileArchiveURI"].iloc[0] == (
+        "/metadata/subdir/instance.dcm"
+    )
 
 
 @pytest.mark.parametrize(

@@ -319,7 +319,12 @@ def test_metadata_processor_processes_filesystem_files(
     metadata_processor.metadata_processor(config, logger)
 
     logger.info.assert_called()
-    assert logger.info.call_args.args[0]["file_count"] == 2
+    summary = logger.info.call_args.args[0]
+    assert summary["message"] == "Processing completed"
+    assert summary["file_count"] == 2
+    assert summary["source_file_counts"] == {"scans": 2}
+    assert summary["metadata_records_by_table"] == {"CT_StudyTable": 2}
+    assert summary["metadata_record_count"] == 2
 
 
 def test_metadata_processor_skips_missing_filesystem_directory(
