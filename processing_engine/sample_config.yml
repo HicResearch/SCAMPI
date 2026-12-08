@@ -19,6 +19,8 @@ destination:
     directory: /output
     compress: false
     redact_images: true # optional: redact text from destination DICOM images
+    redact_config:
+      engine:'easyocr'
     archive_name_template: "YOKED_%Y"
     metadata_directory: /my_custom_directory # optional: path prefix to use for database file URIs
   metadata:

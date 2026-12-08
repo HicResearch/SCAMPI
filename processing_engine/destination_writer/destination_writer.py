@@ -54,7 +54,7 @@ def write_file(config,logger,dataframe):
                     if destination_file is not None:
                         if redact_images:
                             redactions_by_archive[source_archive] = redact_archive_file(
-                                source_archive, destination_file
+                                source_archive, destination_file,config
                             )
                         else:
                             shutil.copyfile(source_archive,destination_file)
@@ -76,7 +76,7 @@ def write_file(config,logger,dataframe):
                             )
                         else:
                             dataframe.at[row_index, "Redacted"] = redact_dicom_file(
-                                RelativeFileArchiveURI, destination_file
+                                RelativeFileArchiveURI, destination_file,config
                             )
                     else:
                         shutil.copyfile(RelativeFileArchiveURI,destination_file)

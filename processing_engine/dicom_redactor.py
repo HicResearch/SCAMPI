@@ -7,13 +7,25 @@ import pydicom
 import py7zr
 from pydicom.misc import is_dicom
 from PIL import Image
-from presidio_image_redactor import DicomImageRedactorEngine
+from presidio_image_redactor import DicomImageRedactorEngine, ImageAnalyzerEngine
+from redaction.easy_ocr_engine import EasyOCREngine
 
-def _get_redactor_engine():
+global_engine = None
+
+def _get_redactor_engine(config):
+    if global_engine is not None:
+        return global_engine
+    easyocr = config['destination']['files']['redact_config'].get('engine','tesseract').lower() == 'easyocr' #todo:config
+    if easyocr:
+        easy_ocr = EasyOCREngine(languages=['en'],gpu=False)
+        image_analyzer = ImageAnalyzerEngine(ocr=easy_ocr)
+        image_redactor = DicomImageRedactorEngine(image_analyzer_engine=image_analyzer)
+        return image_redactor
     engine = DicomImageRedactorEngine()
+    global_engine = engine
     return engine
 
-def redact_dicom_file(source_path, destination_path):
+def redact_dicom_file(source_path, destination_path,config):
     source_path = os.path.abspath(source_path)
     destination_path = os.path.abspath(destination_path)
 
@@ -31,11 +43,11 @@ def redact_dicom_file(source_path, destination_path):
         shutil.copyfile(source_path, destination_path)
         return False
 
-    redacted_dataset,bboxes = _get_redactor_engine().redact_and_return_bbox(dataset, fill="contrast")
+    redacted_dataset,bboxes = _get_redactor_engine(config).redact_and_return_bbox(dataset, fill="contrast")
     redacted_dataset.save_as(destination_path)
     return len(bboxes) >0
 
-def redact_archive_file(source_path, destination_path):
+def redact_archive_file(source_path, destination_path,config):
     source_path = os.path.abspath(source_path)
     destination_path = os.path.abspath(destination_path)
     if os.path.normcase(source_path) == os.path.normcase(destination_path):
@@ -71,7 +83,7 @@ def _redact_member(source_path, temporary_directory, index):
     staged_source = os.path.join(temporary_directory, f"source-{index}{extension}")
     staged_output = os.path.join(temporary_directory, f"output-{index}{extension}")
     shutil.copyfile(source_path, staged_source)
-    redact_dicom_file(staged_source, staged_output)
+    redact_dicom_file(staged_source, staged_output,config)
     with open(staged_output, "rb") as member:
         return member.read()
 
@@ -113,7 +125,7 @@ def _redact_7z_archive(source_path, destination_path, temporary_directory):
                 relative_path = os.path.relpath(source_file, extracted_directory)
                 output_file = os.path.join(output_directory, relative_path)
                 os.makedirs(os.path.dirname(output_file), exist_ok=True)
-                redact_dicom_file(source_file, output_file)
+                redact_dicom_file(source_file, output_file,config)
                 destination_archive.write(
                     output_file, arcname=relative_path.replace(os.sep, "/")
                 )    
