@@ -17,9 +17,12 @@ sources:
 destination:
   files:
     directory:  /output
-    compress: true
+    compress: false
     archive_name_template: "Archived_%Y"
     metadata_directory: /my_custom_directory # optional: path prefix to use for database file URIs
+    redact_dicom: false # redact destination files only; SQL metadata remains unchanged
+    remove_private_tags: true
+    # redact_tags: [PatientName, PatientID, AccessionNumber]
   metadata:
     dbType: MSSQL
     connectionString: mssql+pyodbc://scampi:scampi@host.docker.internal,1433/SCAMPI?driver=ODBC+Driver+18+for+SQL+Server&TrustServerCertificate=yes

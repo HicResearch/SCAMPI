@@ -4,6 +4,115 @@ import shutil
 import os
 import mysql
 import sqlalchemy
+import pydicom
+import py7zr
+import tempfile
+import zipfile
+from pydicom.errors import InvalidDicomError
+
+
+DEFAULT_REDACT_TAGS = {
+    "AccessionNumber",
+    "InstitutionAddress",
+    "InstitutionName",
+    "InstitutionalDepartmentName",
+    "OperatorsName",
+    "PatientAddress",
+    "PatientID",
+    "PatientName",
+    "PatientTelephoneNumbers",
+    "PerformingPhysicianName",
+    "ReferringPhysicianName",
+    "RequestingPhysician",
+    "RequestingService",
+    "StudyID",
+}
+
+
+def _redaction_settings(config):
+    files_config = config.get("destination", {}).get("files", {})
+    if not files_config.get("redact_dicom", False):
+        return False, set(), False
+    tags = files_config.get("redact_tags")
+    if tags is None:
+        tags = DEFAULT_REDACT_TAGS
+    return True, set(tags), files_config.get("remove_private_tags", True)
+
+
+def redact_dataset(dataset, config):
+    enabled, redact_tags, remove_private_tags = _redaction_settings(config)
+    if not enabled:
+        return dataset
+
+    if remove_private_tags:
+        dataset.remove_private_tags()
+
+    def redact(data):
+        for element in list(data):
+            if element.VR == "SQ":
+                for item in element.value:
+                    redact(item)
+            elif element.keyword in redact_tags:
+                del data[element.tag]
+
+    redact(dataset)
+    return dataset
+
+
+def _redact_archive(source, destination, config, logger):
+    with tempfile.TemporaryDirectory() as staging_directory:
+        if source.lower().endswith(".zip") and zipfile.is_zipfile(source):
+            with zipfile.ZipFile(source) as archive:
+                archive.extractall(staging_directory)
+            with zipfile.ZipFile(destination, mode="w", compression=zipfile.ZIP_DEFLATED) as archive:
+                for root, _, filenames in os.walk(staging_directory):
+                    for filename in filenames:
+                        path = os.path.join(root, filename)
+                        write_destination_file(path, path, config, logger)
+                        archive.write(path, os.path.relpath(path, staging_directory))
+            return
+
+        if source.lower().endswith(".7z"):
+            with py7zr.SevenZipFile(source, mode="r") as archive:
+                archive.extractall(staging_directory)
+            for root, _, filenames in os.walk(staging_directory):
+                for filename in filenames:
+                    path = os.path.join(root, filename)
+                    write_destination_file(path, path, config, logger)
+            with py7zr.SevenZipFile(destination, mode="w") as archive:
+                archive.writeall(staging_directory, arcname="")
+            return
+
+        shutil.copyfile(source, destination)
+
+
+def write_destination_file(source, destination, config, logger):
+    enabled, _, _ = _redaction_settings(config)
+    if not enabled:
+        shutil.copyfile(source, destination)
+        return
+
+    if source.lower().endswith((".zip", ".7z")):
+        _redact_archive(source, destination, config, logger)
+        return
+
+    if os.path.abspath(source) == os.path.abspath(destination):
+        try:
+            dataset = pydicom.dcmread(source)
+        except InvalidDicomError:
+            return
+        redact_dataset(dataset, config)
+        dataset.save_as(destination)
+        return
+
+    try:
+        dataset = pydicom.dcmread(source)
+    except InvalidDicomError:
+        shutil.copyfile(source, destination)
+        return
+
+    redact_dataset(dataset, config)
+    dataset.save_as(destination)
 def get_destination_location(row,destination):
     if('!' in row['RelativeFileArchiveURI']):
         return os.path.join(destination,row['RelativeFileArchiveURI'].split('!')[0].strip('/').split('/')[-1])
@@ -54,12 +163,22 @@ def write_file(config,logger,dataframe):
                 else:
                     destination_file = get_destination_location(row,destination).split('!')[0]
                     if destination_file is not None:
-                        shutil.copyfile(RelativeFileArchiveURI.split('!')[0],destination_file)
+                        write_destination_file(
+                            RelativeFileArchiveURI.split("!")[0],
+                            destination_file,
+                            config,
+                            logger,
+                        )
                         written_archives.append(RelativeFileArchiveURI.split('!')[0])
             else:
                 destination_file = get_destination_location(row,destination)
                 if destination_file is not None:
-                    shutil.copyfile(RelativeFileArchiveURI,destination_file)
+                    write_destination_file(
+                        RelativeFileArchiveURI,
+                        destination_file,
+                        config,
+                        logger,
+                    )
     end_time = datetime.datetime.now(datetime.UTC)
     logger.info({
         "message":f"Wrote {len(dataframe.index)} files in {(end_time-start_time).total_seconds()} seconds",

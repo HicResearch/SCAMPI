@@ -1,8 +1,31 @@
 from unittest.mock import Mock, patch
 import pandas as pd
 import pytest
+import pydicom
+import zipfile
+from pydicom.dataset import FileDataset, FileMetaDataset
 
-from destination_writer.destination_writer import destination_writer, write_file, write_metadata, get_destination_location
+from destination_writer.destination_writer import (
+    destination_writer,
+    get_destination_location,
+    redact_dataset,
+    write_file,
+    write_metadata,
+)
+
+
+def _write_test_dicom(path):
+    file_meta = FileMetaDataset()
+    file_meta.MediaStorageSOPClassUID = pydicom.uid.CTImageStorage
+    file_meta.MediaStorageSOPInstanceUID = "1.2.3.4"
+    file_meta.TransferSyntaxUID = pydicom.uid.ExplicitVRLittleEndian
+    dataset = FileDataset(path, {}, file_meta=file_meta, preamble=b"\0" * 128)
+    dataset.PatientName = "Sensitive^Patient"
+    dataset.PatientID = "SECRET"
+    dataset.StudyID = "STUDY-1"
+    dataset.StudyDescription = "Keep this clinical value"
+    dataset.add_new(0x00110010, "LO", "private value")
+    dataset.save_as(path)
 
 
 def test_write_metadata_bad_connection():
@@ -105,6 +128,89 @@ def test_write_file_copies_files_to_destination(monkeypatch):
     mock_copyfile.assert_called_once_with("/src/file.dcm", "/dest/file.dcm")
     logger.info.assert_called_once()
     assert "Wrote 1 files" in logger.info.call_args.args[0]["message"]
+
+
+def test_write_file_redacts_destination_dicom_without_changing_source(tmp_path):
+    source_directory = tmp_path / "source"
+    source_directory.mkdir()
+    source = source_directory / "image.dcm"
+    _write_test_dicom(str(source))
+    config = {
+        "destination": {
+            "files": {
+                "directory": str(tmp_path),
+                "redact_dicom": True,
+            }
+        }
+    }
+
+    source_uri = str(source).replace("\\", "/")
+    write_file(config, Mock(), pd.DataFrame({"RelativeFileArchiveURI": [source_uri]}))
+
+    destination = tmp_path / "image.dcm"
+    source_dataset = pydicom.dcmread(str(source))
+    destination_dataset = pydicom.dcmread(str(destination))
+    assert source_dataset.PatientName == "Sensitive^Patient"
+    assert source_dataset.PatientID == "SECRET"
+    assert "PatientName" not in destination_dataset
+    assert "PatientID" not in destination_dataset
+    assert "StudyID" not in destination_dataset
+    assert (0x0011, 0x0010) not in destination_dataset
+    assert destination_dataset.StudyDescription == "Keep this clinical value"
+
+
+def test_redact_dataset_uses_configured_tags_and_preserves_other_tags():
+    dataset = pydicom.Dataset()
+    dataset.PatientName = "Sensitive^Patient"
+    dataset.PatientID = "SECRET"
+    dataset.StudyDescription = "Keep this clinical value"
+
+    redact_dataset(
+        dataset,
+        {
+            "destination": {
+                "files": {
+                    "redact_dicom": True,
+                    "redact_tags": ["PatientName"],
+                    "remove_private_tags": False,
+                }
+            }
+        },
+    )
+
+    assert "PatientName" not in dataset
+    assert dataset.PatientID == "SECRET"
+    assert dataset.StudyDescription == "Keep this clinical value"
+
+
+def test_write_file_redacts_dicom_members_in_zip_destination(tmp_path):
+    source_dicom = tmp_path / "image.dcm"
+    _write_test_dicom(str(source_dicom))
+    source_archive = tmp_path / "images.zip"
+    with zipfile.ZipFile(source_archive, "w") as archive:
+        archive.write(source_dicom, "nested/image.dcm")
+
+    destination_directory = tmp_path / "destination"
+    config = {
+        "destination": {
+            "files": {
+                "directory": str(destination_directory),
+                "redact_dicom": True,
+            }
+        }
+    }
+    source_uri = str(source_archive).replace("\\", "/")
+    write_file(
+        config,
+        Mock(),
+        pd.DataFrame({"RelativeFileArchiveURI": [source_uri + "!nested/image.dcm"]}),
+    )
+
+    with zipfile.ZipFile(destination_directory / "images.zip") as archive:
+        archive.extract("nested/image.dcm", tmp_path / "extracted")
+    destination_dataset = pydicom.dcmread(tmp_path / "extracted" / "nested" / "image.dcm")
+    assert "PatientName" not in destination_dataset
+    assert destination_dataset.StudyDescription == "Keep this clinical value"
 
 
 def test_write_file_does_not_copy_individual_files_when_compress_is_enabled(monkeypatch):
