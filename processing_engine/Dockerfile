@@ -9,17 +9,16 @@ RUN apk --no-cache add curl gnupg
 RUN apk add --no-cache gcc g++ musl-dev xz-dev
 
 
-#Download the desired package(s)
-RUN curl -O https://download.microsoft.com/download/0b3d5518-b4a7-4a2b-afc7-7ee9e967f93c/msodbcsql18_18.6.2.1-1_amd64.apk
-RUN curl -O https://download.microsoft.com/download/cad0d30f-b9b1-4765-a011-81d8a66c8b8d/mssql-tools18_18.6.2.1-1_amd64.apk
-
-#(Optional) Verify signature, if 'gpg' is missing install it using 'apk add gnupg':
-RUN curl -O https://download.microsoft.com/download/0b3d5518-b4a7-4a2b-afc7-7ee9e967f93c/msodbcsql18_18.6.2.1-1_amd64.sig
-RUN curl -O https://download.microsoft.com/download/cad0d30f-b9b1-4765-a011-81d8a66c8b8d/mssql-tools18_18.6.2.1-1_amd64.sig
-
-RUN curl https://packages.microsoft.com/keys/microsoft.asc | gpg --import -
-RUN gpg --verify msodbcsql18_18.6.2.1-1_amd64.sig msodbcsql18_18.6.2.1-1_amd64.apk
-RUN gpg --verify mssql-tools18_18.6.2.1-1_amd64.sig mssql-tools18_18.6.2.1-1_amd64.apk
+# Download and verify the packages in one layer so the package/signature
+# pairs cannot be mixed by independent Docker cache entries.
+RUN set -eux; \
+    curl --fail --location --retry 3 --remote-name https://download.microsoft.com/download/0b3d5518-b4a7-4a2b-afc7-7ee9e967f93c/msodbcsql18_18.6.2.1-1_amd64.apk; \
+    curl --fail --location --retry 3 --remote-name https://download.microsoft.com/download/cad0d30f-b9b1-4765-a011-81d8a66c8b8d/mssql-tools18_18.6.2.1-1_amd64.apk; \
+    curl --fail --location --retry 3 --remote-name https://download.microsoft.com/download/0b3d5518-b4a7-4a2b-afc7-7ee9e967f93c/msodbcsql18_18.6.2.1-1_amd64.sig; \
+    curl --fail --location --retry 3 --remote-name https://download.microsoft.com/download/cad0d30f-b9b1-4765-a011-81d8a66c8b8d/mssql-tools18_18.6.2.1-1_amd64.sig; \
+    curl --fail --location https://packages.microsoft.com/keys/microsoft.asc | gpg --batch --import -; \
+    gpg --batch --verify msodbcsql18_18.6.2.1-1_amd64.sig msodbcsql18_18.6.2.1-1_amd64.apk; \
+    gpg --batch --verify mssql-tools18_18.6.2.1-1_amd64.sig mssql-tools18_18.6.2.1-1_amd64.apk
 
 #Install the package(s)
 RUN apk add --allow-untrusted msodbcsql18_18.6.2.1-1_amd64.apk

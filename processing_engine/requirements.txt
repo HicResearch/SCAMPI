@@ -2,6 +2,7 @@ backports.zstd==1.7.0
 brotli==1.2.0
 colorama==0.4.6
 coverage==7.15.4
+Faker==40.69.0
 greenlet==3.5.5
 inflate64==1.0.4
 iniconfig==2.3.0

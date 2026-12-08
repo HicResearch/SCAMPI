@@ -4,6 +4,182 @@ import shutil
 import os
 import mysql
 import sqlalchemy
+import pydicom
+import py7zr
+import tempfile
+import zipfile
+import hashlib
+from faker import Faker
+from pydicom.errors import InvalidDicomError
+
+
+DEFAULT_REDACT_TAGS = {
+    "AccessionNumber",
+    "InstitutionAddress",
+    "InstitutionName",
+    "InstitutionalDepartmentName",
+    "OperatorsName",
+    "PatientAddress",
+    "PatientBirthDate",
+    "PatientID",
+    "PatientName",
+    "PatientTelephoneNumbers",
+    "PerformingPhysicianName",
+    "ReferringPhysicianName",
+    "RequestingPhysician",
+    "RequestingService",
+    "StudyID",
+}
+
+def _redaction_settings(config):
+    files_config = config.get("destination", {}).get("files", {})
+    if not files_config.get("redact_dicom", False):
+        return False, set(), False, "redact", ""
+    tags = files_config.get("redact_tags")
+    if tags is None:
+        tags = DEFAULT_REDACT_TAGS
+    return (
+        True,
+        set(tags),
+        files_config.get("remove_private_tags", True),
+        files_config.get("anonymisation_method", "redact").lower(),
+        str(files_config.get("anonymisation_seed", "")),
+    )
+
+
+def _fake_patient_profile(patient_identifier, anonymisation_seed):
+    seed_material = f"{anonymisation_seed}\0{patient_identifier}"
+    digest = hashlib.sha256(seed_material.encode()).digest()
+    fake = Faker()
+    fake.seed_instance(int.from_bytes(digest, "big"))
+    name = fake.name().replace("\n", " ")
+    name_parts = name.split(maxsplit=1)
+    dicom_name = (
+        f"{name_parts[1]}^{name_parts[0]}" if len(name_parts) == 2 else name
+    )
+    birth_date = fake.date_of_birth(minimum_age=18, maximum_age=90)
+    address = fake.address().replace("\n", ", ")[:64]
+    phone = "".join(character for character in fake.phone_number() if character.isdigit())
+    return {
+        "PatientName": dicom_name[:64],
+        "PatientID": f"SCAMPI{digest.hex()[:12].upper()}",
+        "PatientBirthDate": birth_date.strftime("%Y%m%d"),
+        "PatientAddress": address,
+        "PatientTelephoneNumbers": phone[:16],
+    }
+
+
+def _hidden_value(element, patient_identifier, anonymisation_seed):
+    """Return a stable, type-valid, non-identifying replacement."""
+    profile = _fake_patient_profile(patient_identifier, anonymisation_seed)
+    if element.keyword in profile:
+        replacement = profile[element.keyword]
+    else:
+        replacement = None
+
+    replacements = {
+        "DA": "19000101",
+        "DT": "19000101000000",
+        "TM": "000000",
+        "AS": "000Y",
+        "IS": "0",
+        "DS": "0",
+        "UI": (
+            "2.25."
+            f"{int(hashlib.sha256(str(element.value).encode()).hexdigest(), 16) % 10**38}"
+        ),
+    }
+    if replacement is None:
+        replacement = replacements.get(element.VR, "ANONYMOUS")
+    if element.VM > 1:
+        return [replacement] * element.VM
+    return replacement
+
+
+def redact_dataset(dataset, config):
+    enabled, redact_tags, remove_private_tags, method, anonymisation_seed = (
+        _redaction_settings(config)
+    )
+    if not enabled:
+        return dataset
+    if method not in {"redact", "hide_in_plain_sight"}:
+        raise ValueError(f"Unsupported DICOM anonymisation method: {method}")
+
+    if remove_private_tags:
+        dataset.remove_private_tags()
+    patient_identifier = str(dataset.get("PatientID", ""))
+
+    def redact(data):
+        for element in list(data):
+            if element.VR == "SQ":
+                for item in element.value:
+                    redact(item)
+            elif element.keyword in redact_tags:
+                if method == "hide_in_plain_sight":
+                    element.value = _hidden_value(
+                        element, patient_identifier, anonymisation_seed
+                    )
+                else:
+                    del data[element.tag]
+
+    redact(dataset)
+    return dataset
+
+
+def _redact_archive(source, destination, config, logger):
+    with tempfile.TemporaryDirectory() as staging_directory:
+        if source.lower().endswith(".zip") and zipfile.is_zipfile(source):
+            with zipfile.ZipFile(source) as archive:
+                archive.extractall(staging_directory)
+            with zipfile.ZipFile(destination, mode="w", compression=zipfile.ZIP_DEFLATED) as archive:
+                for root, _, filenames in os.walk(staging_directory):
+                    for filename in filenames:
+                        path = os.path.join(root, filename)
+                        write_destination_file(path, path, config, logger)
+                        archive.write(path, os.path.relpath(path, staging_directory))
+            return
+
+        if source.lower().endswith(".7z"):
+            with py7zr.SevenZipFile(source, mode="r") as archive:
+                archive.extractall(staging_directory)
+            for root, _, filenames in os.walk(staging_directory):
+                for filename in filenames:
+                    path = os.path.join(root, filename)
+                    write_destination_file(path, path, config, logger)
+            with py7zr.SevenZipFile(destination, mode="w") as archive:
+                archive.writeall(staging_directory, arcname="")
+            return
+
+        shutil.copyfile(source, destination)
+
+
+def write_destination_file(source, destination, config, logger):
+    enabled, _, _, _, _ = _redaction_settings(config)
+    if not enabled:
+        shutil.copyfile(source, destination)
+        return
+
+    if source.lower().endswith((".zip", ".7z")):
+        _redact_archive(source, destination, config, logger)
+        return
+
+    if os.path.abspath(source) == os.path.abspath(destination):
+        try:
+            dataset = pydicom.dcmread(source)
+        except InvalidDicomError:
+            return
+        redact_dataset(dataset, config)
+        dataset.save_as(destination)
+        return
+
+    try:
+        dataset = pydicom.dcmread(source)
+    except InvalidDicomError:
+        shutil.copyfile(source, destination)
+        return
+
+    redact_dataset(dataset, config)
+    dataset.save_as(destination)
 def get_destination_location(row,destination):
     if('!' in row['RelativeFileArchiveURI']):
         return os.path.join(destination,row['RelativeFileArchiveURI'].split('!')[0].strip('/').split('/')[-1])
@@ -54,12 +230,22 @@ def write_file(config,logger,dataframe):
                 else:
                     destination_file = get_destination_location(row,destination).split('!')[0]
                     if destination_file is not None:
-                        shutil.copyfile(RelativeFileArchiveURI.split('!')[0],destination_file)
+                        write_destination_file(
+                            RelativeFileArchiveURI.split("!")[0],
+                            destination_file,
+                            config,
+                            logger,
+                        )
                         written_archives.append(RelativeFileArchiveURI.split('!')[0])
             else:
                 destination_file = get_destination_location(row,destination)
                 if destination_file is not None:
-                    shutil.copyfile(RelativeFileArchiveURI,destination_file)
+                    write_destination_file(
+                        RelativeFileArchiveURI,
+                        destination_file,
+                        config,
+                        logger,
+                    )
     end_time = datetime.datetime.now(datetime.UTC)
     logger.info({
         "message":f"Wrote {len(dataframe.index)} files in {(end_time-start_time).total_seconds()} seconds",

@@ -10,6 +10,8 @@ from concurrent.futures import ProcessPoolExecutor
 from itertools import repeat
 import re
 import py7zr
+import tempfile
+from destination_writer.destination_writer import write_destination_file
 # templates from https://github.com/SMI/DicomTypeTranslation/tree/main/Templates
 modality_templates_location="/templates"
 
@@ -199,9 +201,21 @@ def _write_compressed_archive(config, logger, archive_members):
     archive_name = datetime.date.today().strftime(archive_name_template)
     archive_path = os.path.join(destination, archive_name)
     archive_uri = archive_path.replace("\\", "/")
-    with py7zr.SevenZipFile(archive_path, mode="w") as archive:
-        for source_path, member in files_to_archive.items():
-            archive.write(source_path, arcname=member)
+    redact_dicom = config.get("destination", {}).get("files", {}).get(
+        "redact_dicom", False
+    )
+    with tempfile.TemporaryDirectory() as staging_directory:
+        with py7zr.SevenZipFile(archive_path, mode="w") as archive:
+            for index, (source_path, member) in enumerate(files_to_archive.items()):
+                archive_source = source_path
+                if redact_dicom:
+                    archive_source = os.path.join(
+                        staging_directory, f"destination_{index}{os.path.splitext(source_path)[1]}"
+                    )
+                    write_destination_file(
+                        source_path, archive_source, config, logger
+                    )
+                archive.write(archive_source, arcname=member)
 
     for dataframe in modality_tables.values():
         if "RelativeFileArchiveURI" not in dataframe:

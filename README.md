@@ -41,6 +41,8 @@ destination:
     compress: true
     metadata_directory: /my_custom_directory # optional: replacement source path for database file URIs
     archive_name_template: "SCAMPI_%Y%m%d.7z" # optional: strftime template; defaults to "%Y%m%d.7z"
+    redact_dicom: false
+    anonymisation_method: redact # redact or hide_in_plain_sight
   metadata:
     dbType: MSSQL
     connectionString: mssql+pyodbc://user:pass@host.docker.internal,1433/SCAMPI?driver=ODBC+Driver+18+for+SQL+Server&TrustServerCertificate=yes
@@ -90,6 +92,20 @@ source directory in database URIs without changing where files are stored. For
 example, with a source directory of `/my_images`, the URI
 `/my_images/subdir/test.dcm` becomes
 `/my_custom_directory/subdir/test.dcm`.
+
+Set `destination.files.redact_dicom` to `true` to anonymise copied DICOM files
+without changing the source files or SQL metadata. The default
+`anonymisation_method: redact` removes the configured identifying attributes.
+Use `anonymisation_method: hide_in_plain_sight` to retain those attributes with
+type-valid, non-identifying replacement values instead. The replacement
+patient name, identifier, birth date, address, and telephone number are
+deterministically generated from the original `PatientID`, so they remain
+consistent for every image belonging to that patient. Private tags are still
+removed when `remove_private_tags` is enabled.
+Optionally set `destination.files.anonymisation_seed` to a deployment-specific
+secret value; it is combined with `PatientID` before seeding Faker, allowing
+different deployments to receive different stable profiles for the same source
+patient.
 To process metadata without copying files, omit `destination.files.directory`
 (or omit `destination.files` entirely) and the `/output` mount. You can still
 set `metadata_directory` to remap the database URI while leaving the source
