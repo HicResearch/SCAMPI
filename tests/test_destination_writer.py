@@ -183,6 +183,91 @@ def test_redact_dataset_uses_configured_tags_and_preserves_other_tags():
     assert dataset.StudyDescription == "Keep this clinical value"
 
 
+def test_redact_dataset_can_hide_identifiers_in_plain_sight():
+    config = {
+        "destination": {
+            "files": {
+                "redact_dicom": True,
+                "anonymisation_method": "hide_in_plain_sight",
+                "anonymisation_seed": "test-seed",
+                "remove_private_tags": False,
+                "redact_tags": [
+                    "PatientName",
+                    "PatientID",
+                    "PatientBirthDate",
+                    "PatientAddress",
+                    "PatientTelephoneNumbers",
+                ],
+            }
+        }
+    }
+    first = pydicom.Dataset()
+    first.PatientName = "Sensitive^Patient"
+    first.PatientID = "SECRET"
+    first.PatientBirthDate = "19800102"
+    first.PatientAddress = "Original address"
+    first.PatientTelephoneNumbers = "0123456789"
+    first.StudyDescription = "Keep this clinical value"
+
+    second = pydicom.Dataset()
+    second.PatientName = "Another^Image"
+    second.PatientID = "SECRET"
+    second.PatientBirthDate = "19700101"
+    second.PatientAddress = "Another original address"
+    second.PatientTelephoneNumbers = "0198765432"
+
+    different_patient = pydicom.Dataset()
+    different_patient.PatientID = "OTHER"
+    different_patient.PatientName = "Other^Patient"
+
+    redact_dataset(first, config)
+    redact_dataset(second, config)
+    redact_dataset(different_patient, config)
+
+    assert first.PatientName == second.PatientName
+    assert first.PatientID == second.PatientID
+    assert first.PatientBirthDate == second.PatientBirthDate
+    assert first.PatientAddress == second.PatientAddress
+    assert first.PatientTelephoneNumbers == second.PatientTelephoneNumbers
+    assert first.PatientID != "SECRET"
+    assert first.PatientName != "Sensitive^Patient"
+    assert first.PatientID != different_patient.PatientID
+    assert first.PatientName != different_patient.PatientName
+    assert first.StudyDescription == "Keep this clinical value"
+
+    different_seed_config = {
+        **config,
+        "destination": {
+            **config["destination"],
+            "files": {
+                **config["destination"]["files"],
+                "anonymisation_seed": "different-seed",
+            },
+        },
+    }
+    seeded_dataset = pydicom.Dataset()
+    seeded_dataset.PatientID = "SECRET"
+    seeded_dataset.PatientName = "Sensitive^Patient"
+    redact_dataset(seeded_dataset, different_seed_config)
+    assert seeded_dataset.PatientID != first.PatientID
+    assert seeded_dataset.PatientName != first.PatientName
+
+
+def test_redact_dataset_rejects_unknown_anonymisation_method():
+    with pytest.raises(ValueError, match="Unsupported DICOM anonymisation method"):
+        redact_dataset(
+            pydicom.Dataset(),
+            {
+                "destination": {
+                    "files": {
+                        "redact_dicom": True,
+                        "anonymisation_method": "unknown",
+                    }
+                }
+            },
+        )
+
+
 def test_write_file_redacts_dicom_members_in_zip_destination(tmp_path):
     source_dicom = tmp_path / "image.dcm"
     _write_test_dicom(str(source_dicom))
